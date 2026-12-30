@@ -1,0 +1,911 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>録音・検品サイト</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, "Hiragino Kaku Gothic ProN", "Noto Sans JP", "Yu Gothic", sans-serif; background: #f4f6f8; color: #222; line-height: 1.6; }
+  header { background: #1a73e8; color: #fff; padding: 14px 20px; }
+  header h1 { margin: 0; font-size: 20px; }
+  header p { margin: 2px 0 0; font-size: 12px; opacity: .85; }
+  main { max-width: 860px; margin: 0 auto; padding: 16px; }
+  .card { background: #fff; border: 1px solid #ddd; border-radius: 10px; padding: 18px; margin-bottom: 16px; }
+  .card h2 { margin: 0 0 10px; font-size: 18px; }
+  .card h3 { margin: 16px 0 8px; font-size: 15px; }
+  label { display: block; font-size: 13px; font-weight: bold; margin: 10px 0 4px; }
+  input[type="text"], input[type="password"], textarea, select { width: 100%; padding: 10px; font-size: 15px; border: 1px solid #ccc; border-radius: 6px; }
+  textarea { min-height: 110px; resize: vertical; }
+  button { padding: 10px 18px; font-size: 15px; border: none; border-radius: 6px; cursor: pointer; background: #1a73e8; color: #fff; margin: 4px 4px 4px 0; }
+  button:hover { opacity: .9; }
+  button.secondary { background: #5f6368; }
+  button.danger { background: #d93025; }
+  button.success { background: #188038; }
+  button.warn { background: #e8710a; }
+  button:disabled { background: #bbb; cursor: not-allowed; }
+  .error { color: #d93025; font-weight: bold; margin-top: 8px; }
+  .ok { color: #188038; font-weight: bold; margin-top: 8px; }
+  .muted { color: #666; font-size: 13px; }
+  nav { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 16px; }
+  nav button { background: #fff; color: #1a73e8; border: 1px solid #1a73e8; padding: 8px 12px; font-size: 14px; margin: 0; }
+  nav button.active { background: #1a73e8; color: #fff; }
+  .userbar { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; font-size: 14px; }
+  .script-text { font-size: 22px; font-weight: bold; background: #f1f8ff; border-left: 4px solid #1a73e8; padding: 14px; margin: 10px 0; }
+  .role-tag { display: inline-block; background: #e8f0fe; color: #1a73e8; border-radius: 4px; padding: 2px 8px; font-size: 13px; margin-right: 6px; }
+  .status { display: inline-block; border-radius: 4px; padding: 2px 8px; font-size: 13px; font-weight: bold; }
+  .st-submitted { background: #fef7e0; color: #b06000; }
+  .st-approved { background: #e6f4ea; color: #188038; }
+  .st-rejected { background: #fce8e6; color: #d93025; }
+  .st-needs_rework { background: #fdeede; color: #e8710a; }
+  .item { border: 1px solid #e0e0e0; border-radius: 8px; padding: 12px; margin-bottom: 10px; }
+  .item .meta { font-size: 13px; color: #555; }
+  audio { width: 100%; margin-top: 8px; }
+  .rec-dot { display: inline-block; width: 12px; height: 12px; border-radius: 50%; background: #d93025; margin-right: 6px; animation: blink 1s infinite; }
+  @keyframes blink { 50% { opacity: .2; } }
+  .stat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; }
+  .stat { background: #f1f8ff; border-radius: 8px; padding: 12px; text-align: center; }
+  .stat .num { font-size: 26px; font-weight: bold; }
+  .stat .lbl { font-size: 13px; color: #555; }
+  .checkbox-row { display: flex; align-items: center; gap: 6px; margin-top: 10px; font-size: 14px; }
+  .checkbox-row input { width: auto; }
+  .hint { background: #fff8e1; border: 1px solid #f9d976; border-radius: 8px; padding: 10px 12px; font-size: 13px; margin: 10px 0; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { border: 1px solid #ddd; padding: 6px 8px; text-align: left; }
+  th { background: #f1f3f4; }
+  @media (max-width: 600px) {
+    .script-text { font-size: 19px; }
+    main { padding: 10px; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>録音・検品サイト</h1>
+  <p>日本語音声データの録音と検品</p>
+</header>
+<main>
+  <div id="view-loading" class="card"><p>読み込み中…</p></div>
+
+  <div id="view-error" class="card" hidden>
+    <h2>セットアップが必要です</h2>
+    <p>Supabase に接続できませんでした。次のどちらかが原因です。</p>
+    <ol>
+      <li><code>schema.sql</code> を Supabase の SQL Editor でまだ実行していない</li>
+      <li>ネットワークに接続していない</li>
+    </ol>
+    <p class="muted">README.md の手順に沿って schema.sql を実行し、Storage バケット <code>recordings</code>（公開）を作成してから、このページを再読み込みしてください。</p>
+    <p id="error-detail" class="error"></p>
+    <button onclick="location.reload()">再読み込み</button>
+  </div>
+
+  <div id="view-setup" class="card" hidden>
+    <h2>はじめてのセットアップ</h2>
+    <p>合言葉がまだ設定されていません。管理者用と録音者用の合言葉を設定してください。合言葉はハッシュ化して Supabase に保存されます。</p>
+    <label>管理者用合言葉（10文字以上）</label>
+    <input type="password" id="setup-admin-pass" autocomplete="new-password">
+    <label>管理者用合言葉（確認）</label>
+    <input type="password" id="setup-admin-pass2" autocomplete="new-password">
+    <label>録音者用合言葉（8文字以上）</label>
+    <input type="password" id="setup-speaker-pass" autocomplete="new-password">
+    <label>録音者用合言葉（確認）</label>
+    <input type="password" id="setup-speaker-pass2" autocomplete="new-password">
+    <p><button class="success" onclick="doSetup()">合言葉を設定する</button></p>
+    <p id="setup-error" class="error"></p>
+  </div>
+
+  <div id="view-login" class="card" hidden>
+    <h2>ログイン</h2>
+    <label>ユーザー名</label>
+    <input type="text" id="login-username" autocomplete="username" placeholder="例：yoshiya">
+    <label>合言葉</label>
+    <input type="password" id="login-pass" autocomplete="current-password" placeholder="合言葉を入力">
+    <div class="checkbox-row">
+      <input type="checkbox" id="login-as-admin">
+      <label for="login-as-admin" style="margin:0;font-weight:normal;">管理者としてログイン</label>
+    </div>
+    <p><button onclick="doLogin()">ログイン</button></p>
+    <p id="login-error" class="error"></p>
+    <p class="muted">管理者の方は「管理者としてログイン」にチェックを入れて、管理者用合言葉でログインしてください。</p>
+  </div>
+
+  <div id="view-app" hidden>
+    <div class="userbar">
+      <span id="user-info"></span>
+      <button class="secondary" onclick="doLogout()">ログアウト</button>
+    </div>
+    <nav id="mainnav"></nav>
+    <div id="page"></div>
+  </div>
+</main>
+
+<script>
+/* ================= 設定 ================= */
+const SUPABASE_URL = 'https://twfvdcwnsodwqlqqyvco.supabase.co';
+const SUPABASE_KEY = 'sb_publishable_FTR-9-z-WC9RRjmD7m4yxQ_Mlfc2bFN';
+const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+
+/* ================= 状態 ================= */
+let session = null;          // { speakerId, username, isAdmin }
+let settings = {};           // { speaker_passphrase_hash, admin_passphrase_hash }
+let currentProjectId = null; // 選択中のプロジェクト
+let currentScript = null;    // 録音中の台本 { ...script, reworkSubmissionId }
+let mediaRecorder = null;
+let mediaStream = null;
+let audioChunks = [];
+let audioBlob = null;
+let audioUrl = null;
+let recordStartMs = 0;
+let recordTimer = null;
+let recordSeconds = 0;
+
+/* ================= ユーティリティ ================= */
+function $(id) { return document.getElementById(id); }
+function esc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+    return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+  });
+}
+function fmtTime(sec) {
+  sec = Math.round(Number(sec) || 0);
+  return Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0');
+}
+function statusLabel(s) {
+  return { submitted: '提出済み', approved: '合格', rejected: '不合格', needs_rework: '要修正' }[s] || s;
+}
+function statusClass(s) { return 'status st-' + s; }
+function publicUrl(path) {
+  return sb.storage.from('recordings').getPublicUrl(path).data.publicUrl;
+}
+async function sha256hex(str) {
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(str));
+  return Array.from(new Uint8Array(buf)).map(function (b) { return b.toString(16).padStart(2, '0'); }).join('');
+}
+function showOnly(id) {
+  ['view-loading', 'view-error', 'view-setup', 'view-login', 'view-app'].forEach(function (v) {
+    $(v).hidden = (v !== id);
+  });
+}
+
+/* ================= 初期化 ================= */
+async function init() {
+  try {
+    const saved = localStorage.getItem('rq_session');
+    if (saved) { try { session = JSON.parse(saved); } catch (e) { session = null; } }
+    const res = await sb.from('settings').select('key, value');
+    if (res.error) throw res.error;
+    settings = {};
+    (res.data || []).forEach(function (row) { settings[row.key] = row.value; });
+    if (!settings.speaker_passphrase_hash || !settings.admin_passphrase_hash) {
+      showOnly('view-setup');
+      return;
+    }
+    if (session && session.speakerId) { renderApp(); return; }
+    showOnly('view-login');
+  } catch (e) {
+    $('error-detail').textContent = 'エラー：' + (e.message || e);
+    showOnly('view-error');
+  }
+}
+
+/* ================= セットアップ ================= */
+async function doSetup() {
+  const adminPass = $('setup-admin-pass').value;
+  const adminPass2 = $('setup-admin-pass2').value;
+  const speakerPass = $('setup-speaker-pass').value;
+  const speakerPass2 = $('setup-speaker-pass2').value;
+  const err = $('setup-error');
+  err.textContent = '';
+  if (adminPass.length < 10) { err.textContent = '管理者用合言葉は10文字以上にしてください。'; return; }
+  if (adminPass !== adminPass2) { err.textContent = '管理者用合言葉の確認が一致しません。'; return; }
+  if (speakerPass.length < 8) { err.textContent = '録音者用合言葉は8文字以上にしてください。'; return; }
+  if (speakerPass !== speakerPass2) { err.textContent = '録音者用合言葉の確認が一致しません。'; return; }
+  if (adminPass === speakerPass) { err.textContent = '管理者用と録音者用で違う合言葉にしてください。'; return; }
+  try {
+    const adminHash = await sha256hex(adminPass);
+    const speakerHash = await sha256hex(speakerPass);
+    const res = await sb.from('settings').upsert([
+      { key: 'admin_passphrase_hash', value: adminHash },
+      { key: 'speaker_passphrase_hash', value: speakerHash }
+    ]);
+    if (res.error) throw res.error;
+    settings.admin_passphrase_hash = adminHash;
+    settings.speaker_passphrase_hash = speakerHash;
+    showOnly('view-login');
+  } catch (e) {
+    err.textContent = '保存に失敗しました：' + (e.message || e);
+  }
+}
+
+/* ================= ログイン / ログアウト ================= */
+async function doLogin() {
+  const username = $('login-username').value.trim();
+  const pass = $('login-pass').value;
+  const asAdmin = $('login-as-admin').checked;
+  const err = $('login-error');
+  err.textContent = '';
+  if (!username) { err.textContent = 'ユーザー名を入力してください。'; return; }
+  if (!pass) { err.textContent = '合言葉を入力してください。'; return; }
+  try {
+    const hash = await sha256hex(pass);
+    const target = asAdmin ? settings.admin_passphrase_hash : settings.speaker_passphrase_hash;
+    if (hash !== target) {
+      err.textContent = asAdmin
+        ? '管理者合言葉が違います。'
+        : '合言葉が違います。';
+      return;
+    }
+    let speaker = null;
+    const found = await sb.from('speakers').select('*').eq('username', username).maybeSingle();
+    if (found.error) throw found.error;
+    speaker = found.data;
+    if (!speaker) {
+      const ins = await sb.from('speakers').insert({ username: username, is_admin: asAdmin }).select().single();
+      if (ins.error) throw ins.error;
+      speaker = ins.data;
+    } else if (asAdmin && !speaker.is_admin) {
+      const upd = await sb.from('speakers').update({ is_admin: true }).eq('id', speaker.id).select().single();
+      if (!upd.error) speaker = upd.data;
+    }
+    session = { speakerId: speaker.id, username: speaker.username, isAdmin: asAdmin };
+    localStorage.setItem('rq_session', JSON.stringify(session));
+    renderApp();
+  } catch (e) {
+    err.textContent = 'ログインに失敗しました：' + (e.message || e);
+  }
+}
+function doLogout() {
+  session = null;
+  localStorage.removeItem('rq_session');
+  stopRecordingCleanup();
+  showOnly('view-login');
+  $('login-pass').value = '';
+  $('login-error').textContent = '';
+}
+
+/* ================= アプリ共通 ================= */
+const SPEAKER_NAV = [
+  ['start', '台本選択'], ['mine', '我的录制'], ['rework', '返修工作台'],
+  ['rejected', '驳回记录'], ['mistakes', '典型错题集'], ['stats', '我的统计']
+];
+const ADMIN_NAV = [
+  ['queue', '検品キュー'], ['scripts', '台本管理'], ['mistakes', '典型错题集'],
+  ['stats', '全体統計'], ['export', 'CSV出力']
+];
+let currentPage = 'start';
+
+function renderApp() {
+  showOnly('view-app');
+  $('user-info').textContent = session.username + (session.isAdmin ? '（管理者）' : '（録音者）');
+  const nav = session.isAdmin ? ADMIN_NAV : SPEAKER_NAV;
+  currentPage = session.isAdmin ? 'queue' : 'start';
+  $('mainnav').innerHTML = nav.map(function (n) {
+    return '<button data-page="' + n[0] + '" onclick="goPage(\'' + n[0] + '\')">' + n[1] + '</button>';
+  }).join('');
+  goPage(currentPage);
+}
+function goPage(page) {
+  currentPage = page;
+  document.querySelectorAll('#mainnav button').forEach(function (b) {
+    b.classList.toggle('active', b.dataset.page === page);
+  });
+  stopRecordingCleanup();
+  if (page === 'start') return renderStart();
+  if (page === 'mine') return renderMine();
+  if (page === 'rework') return renderRework();
+  if (page === 'rejected') return renderRejected();
+  if (page === 'mistakes') return renderMistakes();
+  if (page === 'stats') return session.isAdmin ? renderAdminStats() : renderMyStats();
+  if (page === 'queue') return renderQueue();
+  if (page === 'scripts') return renderScripts();
+  if (page === 'export') return renderExport();
+}
+function pageHtml(inner) { $('page').innerHTML = inner; }
+
+/* ================= 録音者：台本選択 ================= */
+async function renderStart() {
+  pageHtml('<div class="card"><p>読み込み中…</p></div>');
+  try {
+    const pj = await sb.from('projects').select('*').order('created_at', { ascending: true });
+    if (pj.error) throw pj.error;
+    if (!pj.data || !pj.data.length) {
+      pageHtml('<div class="card"><h2>台本選択</h2><p>プロジェクトがまだありません。管理者に台本の追加を依頼してください。</p></div>');
+      return;
+    }
+    if (!currentProjectId) currentProjectId = pj.data[0].id;
+    const sc = await sb.from('script_lines').select('*').eq('project_id', currentProjectId).order('sort_order', { ascending: true });
+    if (sc.error) throw sc.error;
+    const mine = await sb.from('submissions').select('script_id, status').eq('speaker_id', session.speakerId);
+    if (mine.error) throw mine.error;
+    const done = {};
+    (mine.data || []).forEach(function (s) { done[s.script_id] = s.status; });
+    const total = sc.data.length;
+    const doneCount = sc.data.filter(function (s) { return done[s.id]; }).length;
+    const reworkCount = (mine.data || []).filter(function (s) { return s.status === 'needs_rework'; }).length;
+    const opts = pj.data.map(function (p) {
+      return '<option value="' + p.id + '"' + (p.id === currentProjectId ? ' selected' : '') + '>' + esc(p.name) + '</option>';
+    }).join('');
+    let html = '<div class="card"><h2>台本選択</h2>'
+      + '<label>プロジェクト</label><select onchange="changeProject(this.value)">' + opts + '</select>'
+      + '<p class="muted">録音済み：' + doneCount + ' / ' + total + '行'
+      + (reworkCount ? '　要修正：' + reworkCount + '件' : '') + '</p>'
+      + '<p><button class="success" onclick="assignNext()">録音を始める</button></p>'
+      + (reworkCount ? '<div class="hint">要修正の録音があります。「録音を始める」を押すと、まず要修正の台本から割り当てられます。</div>' : '')
+      + '</div>';
+    html += '<div class="card"><h3>台本一覧</h3>' + sc.data.map(function (s, i) {
+      const st = done[s.id];
+      return '<div class="item"><span class="role-tag">' + esc(s.role_name) + '</span>'
+        + '<span class="muted">#' + (i + 1) + ' ' + esc(s.recording_type || '') + '</span><br>'
+        + esc(s.text) + '<br>'
+        + (st ? '<span class="' + statusClass(st) + '">' + statusLabel(st) + '</span> '
+          : '<button onclick="openRecorderById(\'' + s.id + '\')">この台本を録音する</button>')
+        + '</div>';
+    }).join('') + '</div>';
+    pageHtml(html);
+  } catch (e) {
+    pageHtml('<div class="card"><p class="error">読み込みに失敗しました：' + esc(e.message || e) + '</p></div>');
+  }
+}
+async function changeProject(pid) {
+  currentProjectId = pid;
+  renderStart();
+}
+
+/* ================= 自動割り当て ================= */
+async function assignNext() {
+  try {
+    const rw = await sb.from('submissions')
+      .select('*, script_lines(*)')
+      .eq('speaker_id', session.speakerId).eq('status', 'needs_rework')
+      .order('submitted_at', { ascending: true }).limit(1);
+    if (rw.error) throw rw.error;
+    if (rw.data && rw.data.length) {
+      openRecorder(rw.data[0].script_lines, rw.data[0].id);
+      return;
+    }
+    const sc = await sb.from('script_lines').select('*')
+      .eq('project_id', currentProjectId).order('sort_order', { ascending: true });
+    if (sc.error) throw sc.error;
+    const mine = await sb.from('submissions').select('script_id').eq('speaker_id', session.speakerId);
+    if (mine.error) throw mine.error;
+    const done = new Set((mine.data || []).map(function (s) { return s.script_id; }));
+    const next = (sc.data || []).find(function (s) { return !done.has(s.id); });
+    if (!next) {
+      alert('このプロジェクトの台本はすべて録音済みです。');
+      return;
+    }
+    openRecorder(next, null);
+  } catch (e) {
+    alert('割り当てに失敗しました：' + (e.message || e));
+  }
+}
+async function openRecorderById(scriptId) {
+  try {
+    const res = await sb.from('script_lines').select('*').eq('id', scriptId).single();
+    if (res.error) throw res.error;
+    openRecorder(res.data, null);
+  } catch (e) {
+    alert('台本の読み込みに失敗しました：' + (e.message || e));
+  }
+}
+
+/* ================= 録音画面 ================= */
+function openRecorder(script, reworkSubmissionId) {
+  stopRecordingCleanup();
+  currentScript = Object.assign({}, script, { reworkSubmissionId: reworkSubmissionId || null });
+  const html = '<div class="card"><h2>録音</h2>'
+    + (reworkSubmissionId ? '<div class="hint">要修正の再録音です。修正して再提出してください。</div>' : '')
+    + '<p><span class="role-tag">' + esc(script.role_name) + '</span>'
+    + '<span class="muted">' + esc(script.recording_type || '') + '</span></p>'
+    + '<div class="script-text">' + esc(script.text) + '</div>'
+    + '<p><button id="btn-rec" class="danger" onclick="startRec()">● 録音開始</button> '
+    + '<button id="btn-stop" class="secondary" onclick="stopRec()" disabled>■ 停止</button> '
+    + '<span id="rec-status" class="muted"></span></p>'
+    + '<div id="rec-result" hidden>'
+    + '<p>録音時間：<span id="rec-duration">0:00</span></p>'
+    + '<audio id="rec-player" controls></audio>'
+    + '<p><button class="secondary" onclick="resetRec()">録り直す</button> '
+    + '<button class="success" id="btn-submit" onclick="submitRecording()">提出する</button></p>'
+    + '</div>'
+    + '<div class="hint">マイクが使えない場合は、ファイルから提出することもできます。</div>'
+    + '<p><label>音声ファイルを選んで提出</label>'
+    + '<input type="file" accept="audio/*" onchange="useAudioFile(this)"></p>'
+    + '<p><button class="secondary" onclick="goPage(\'start\')">台本選択に戻る</button></p>'
+    + '<p id="rec-error" class="error"></p>'
+    + '</div>';
+  pageHtml(html);
+}
+function micErrorMessage(e) {
+  const name = (e && e.name) || '';
+  if (name === 'NotAllowedError' || name === 'SecurityError')
+    return 'マイクの使用が許可されていません。ブラウザのサイト設定でマイクを「許可」にして、ページを再読み込みしてください。';
+  if (name === 'NotFoundError' || name === 'DevicesNotFoundError')
+    return 'マイクが見つかりませんでした。マイクが接続されているか確認してください。';
+  if (name === 'NotReadableError' || name === 'TrackStartError')
+    return 'マイクが他のアプリで使用中です。他のアプリを閉じてからもう一度お試しください。';
+  if (name === 'OverconstrainedError')
+    return 'マイクの条件に合うデバイスがありません。';
+  return 'マイクを使用できませんでした。ブラウザのマイク許可を確認してください。下の「音声ファイルを選ぶ」から提出することもできます。';
+}
+async function startRec() {
+  const errEl = $('rec-error');
+  errEl.textContent = '';
+  try {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      throw { name: 'NotSupported', message: 'このブラウザは録音に対応していません。' };
+    }
+    mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const mime = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg', '']
+      .find(function (t) { return t === '' || (window.MediaRecorder && MediaRecorder.isTypeSupported(t)); }) || '';
+    mediaRecorder = new MediaRecorder(mediaStream, mime ? { mimeType: mime } : undefined);
+    audioChunks = [];
+    mediaRecorder.ondataavailable = function (ev) { if (ev.data && ev.data.size) audioChunks.push(ev.data); };
+    mediaRecorder.onstop = finishRec;
+    mediaRecorder.start(250);
+    recordStartMs = Date.now();
+    recordSeconds = 0;
+    $('rec-status').innerHTML = '<span class="rec-dot"></span>録音中… <span id="rec-clock">0:00</span>';
+    $('btn-rec').disabled = true;
+    $('btn-stop').disabled = false;
+    $('rec-result').hidden = true;
+    recordTimer = setInterval(function () {
+      recordSeconds = Math.floor((Date.now() - recordStartMs) / 1000);
+      const c = $('rec-clock');
+      if (c) c.textContent = fmtTime(recordSeconds);
+    }, 500);
+  } catch (e) {
+    errEl.textContent = micErrorMessage(e);
+  }
+}
+function stopRec() {
+  if (mediaRecorder && mediaRecorder.state !== 'inactive') mediaRecorder.stop();
+  if (recordTimer) { clearInterval(recordTimer); recordTimer = null; }
+  if (mediaStream) { mediaStream.getTracks().forEach(function (t) { t.stop(); }); mediaStream = null; }
+  $('btn-stop').disabled = true;
+  $('btn-rec').disabled = false;
+}
+function finishRec() {
+  audioBlob = new Blob(audioChunks, { type: (mediaRecorder && mediaRecorder.mimeType) || 'audio/webm' });
+  if (audioUrl) URL.revokeObjectURL(audioUrl);
+  audioUrl = URL.createObjectURL(audioBlob);
+  $('rec-player').src = audioUrl;
+  $('rec-result').hidden = false;
+  $('rec-status').textContent = '録音が完了しました。再生して確認してください。';
+  updateDurationLabel(audioBlob);
+}
+async function updateDurationLabel(blob) {
+  const d = await getAudioDuration(blob);
+  const el = $('rec-duration');
+  if (el) el.textContent = fmtTime(d);
+  return d;
+}
+function getAudioDuration(blob) {
+  return new Promise(function (resolve) {
+    const url = URL.createObjectURL(blob);
+    const a = new Audio();
+    let done = false;
+    const finish = function (v) { if (!done) { done = true; URL.revokeObjectURL(url); resolve(v); } };
+    a.onloadedmetadata = function () {
+      if (isFinite(a.duration) && a.duration > 0) finish(a.duration);
+      else finish(recordSeconds || 0);
+    };
+    a.onerror = function () { finish(recordSeconds || 0); };
+    a.src = url;
+    setTimeout(function () { finish(recordSeconds || 0); }, 5000);
+  });
+}
+function resetRec() {
+  audioBlob = null;
+  if (audioUrl) { URL.revokeObjectURL(audioUrl); audioUrl = null; }
+  $('rec-result').hidden = true;
+  $('rec-status').textContent = '';
+  $('rec-error').textContent = '';
+}
+function useAudioFile(input) {
+  const f = input.files && input.files[0];
+  if (!f) return;
+  audioBlob = f;
+  if (audioUrl) URL.revokeObjectURL(audioUrl);
+  audioUrl = URL.createObjectURL(f);
+  $('rec-player').src = audioUrl;
+  $('rec-result').hidden = false;
+  $('rec-status').textContent = 'ファイルを選択しました。再生して確認してください。';
+  updateDurationLabel(f);
+}
+function stopRecordingCleanup() {
+  if (recordTimer) { clearInterval(recordTimer); recordTimer = null; }
+  if (mediaRecorder && mediaRecorder.state !== 'inactive') { try { mediaRecorder.stop(); } catch (e) {} }
+  if (mediaStream) { mediaStream.getTracks().forEach(function (t) { t.stop(); }); mediaStream = null; }
+  audioBlob = null;
+  if (audioUrl) { URL.revokeObjectURL(audioUrl); audioUrl = null; }
+  currentScript = null;
+}
+function extFromMime(mime) {
+  if (!mime) return 'webm';
+  if (mime.indexOf('mp4') >= 0) return 'mp4';
+  if (mime.indexOf('ogg') >= 0) return 'ogg';
+  if (mime.indexOf('wav') >= 0) return 'wav';
+  return 'webm';
+}
+async function submitRecording() {
+  if (!audioBlob || !currentScript) return;
+  const btn = $('btn-submit');
+  btn.disabled = true;
+  btn.textContent = '提出中…';
+  try {
+    const dur = await getAudioDuration(audioBlob);
+    const ext = extFromMime(audioBlob.type);
+    const path = session.speakerId + '/' + currentScript.id + '_' + Date.now() + '.' + ext;
+    const up = await sb.storage.from('recordings').upload(path, audioBlob, {
+      contentType: audioBlob.type || 'audio/webm', upsert: false
+    });
+    if (up.error) throw up.error;
+    if (currentScript.reworkSubmissionId) {
+      const upd = await sb.from('submissions').update({
+        audio_path: path, duration_seconds: dur, status: 'submitted',
+        submitted_at: new Date().toISOString(), reviewed_at: null
+      }).eq('id', currentScript.reworkSubmissionId);
+      if (upd.error) throw upd.error;
+    } else {
+      const ins = await sb.from('submissions').insert({
+        script_id: currentScript.id, speaker_id: session.speakerId,
+        audio_path: path, duration_seconds: dur, status: 'submitted'
+      });
+      if (ins.error) throw ins.error;
+    }
+    stopRecordingCleanup();
+    alert('提出しました。');
+    goPage('mine');
+  } catch (e) {
+    $('rec-error').textContent = '提出に失敗しました：' + (e.message || e);
+    btn.disabled = false;
+    btn.textContent = '提出する';
+  }
+}
+
+/* ================= 録音者：我的录制 / 返修 / 驳回 ================= */
+function submissionItem(s, showSpeaker) {
+  const script = s.script_lines || {};
+  return '<div class="item">'
+    + '<span class="role-tag">' + esc(script.role_name || '') + '</span> ' + esc(script.text || '')
+    + '<div class="meta">' + (showSpeaker ? esc((s.speakers && s.speakers.username) || '') + ' ・ ' : '')
+    + '録音時間 ' + fmtTime(s.duration_seconds) + ' ・ 提出 ' + esc(new Date(s.submitted_at).toLocaleString('ja-JP')) + '</div>'
+    + '<audio controls preload="none" src="' + esc(publicUrl(s.audio_path)) + '"></audio><br>'
+    + '<span class="' + statusClass(s.status) + '">' + statusLabel(s.status) + '</span> '
+    + (s.status === 'needs_rework'
+      ? '<button onclick="openRecorderById(\'' + s.script_id + '\')">再録音する</button>' : '')
+    + '</div>';
+}
+async function fetchMySubmissions(status) {
+  let q = sb.from('submissions')
+    .select('*, script_lines(*), speakers(username)')
+    .eq('speaker_id', session.speakerId)
+    .order('submitted_at', { ascending: false });
+  if (status) q = q.eq('status', status);
+  const res = await q;
+  if (res.error) throw res.error;
+  return res.data || [];
+}
+async function renderMine() {
+  pageHtml('<div class="card"><p>読み込み中…</p></div>');
+  try {
+    const list = await fetchMySubmissions(null);
+    let html = '<div class="card"><h2>我的录制</h2>';
+    if (!list.length) html += '<p>まだ録音の提出がありません。「台本選択」から録音を始めてください。</p>';
+    html += list.map(function (s) { return submissionItem(s, false); }).join('') + '</div>';
+    pageHtml(html);
+  } catch (e) {
+    pageHtml('<div class="card"><p class="error">読み込みに失敗しました：' + esc(e.message || e) + '</p></div>');
+  }
+}
+async function renderRework() {
+  pageHtml('<div class="card"><p>読み込み中…</p></div>');
+  try {
+    const list = await fetchMySubmissions('needs_rework');
+    let html = '<div class="card"><h2>返修工作台</h2>';
+    if (!list.length) html += '<p>要修正の録音はありません。</p>';
+    html += list.map(function (s) { return submissionItem(s, false); }).join('') + '</div>';
+    pageHtml(html);
+  } catch (e) {
+    pageHtml('<div class="card"><p class="error">読み込みに失敗しました：' + esc(e.message || e) + '</p></div>');
+  }
+}
+async function renderRejected() {
+  pageHtml('<div class="card"><p>読み込み中…</p></div>');
+  try {
+    const list = await fetchMySubmissions('rejected');
+    let html = '<div class="card"><h2>驳回记录</h2>';
+    if (!list.length) html += '<p>不合格の記録はありません。</p>';
+    html += list.map(function (s) { return submissionItem(s, false); }).join('') + '</div>';
+    pageHtml(html);
+  } catch (e) {
+    pageHtml('<div class="card"><p class="error">読み込みに失敗しました：' + esc(e.message || e) + '</p></div>');
+  }
+}
+
+/* ================= 典型错题集 ================= */
+async function renderMistakes() {
+  pageHtml('<div class="card"><p>読み込み中…</p></div>');
+  try {
+    const res = await sb.from('typical_mistakes').select('*, projects(name)').order('created_at', { ascending: false });
+    if (res.error) throw res.error;
+    let html = '<div class="card"><h2>典型错题集</h2>';
+    if (!res.data || !res.data.length) html += '<p>まだ登録がありません。</p>';
+    html += (res.data || []).map(function (m) {
+      return '<div class="item"><strong>' + esc(m.title) + '</strong>'
+        + (m.projects ? ' <span class="muted">（' + esc(m.projects.name) + '）</span>' : '')
+        + '<div>' + esc(m.description) + '</div>'
+        + (session.isAdmin ? '<button class="danger" onclick="deleteMistake(\'' + m.id + '\')">削除</button>' : '')
+        + '</div>';
+    }).join('');
+    if (session.isAdmin) {
+      html += '<h3>追加する</h3>'
+        + '<label>タイトル</label><input type="text" id="mistake-title">'
+        + '<label>説明</label><textarea id="mistake-desc"></textarea>'
+        + '<p><button class="success" onclick="addMistake()">追加</button></p>'
+        + '<p id="mistake-error" class="error"></p>';
+    }
+    html += '</div>';
+    pageHtml(html);
+  } catch (e) {
+    pageHtml('<div class="card"><p class="error">読み込みに失敗しました：' + esc(e.message || e) + '</p></div>');
+  }
+}
+async function addMistake() {
+  const title = $('mistake-title').value.trim();
+  const desc = $('mistake-desc').value.trim();
+  if (!title || !desc) { $('mistake-error').textContent = 'タイトルと説明を入力してください。'; return; }
+  const res = await sb.from('typical_mistakes').insert({
+    project_id: currentProjectId, title: title, description: desc
+  });
+  if (res.error) { $('mistake-error').textContent = '追加に失敗しました：' + res.error.message; return; }
+  renderMistakes();
+}
+async function deleteMistake(id) {
+  if (!confirm('この項目を削除しますか？')) return;
+  await sb.from('typical_mistakes').delete().eq('id', id);
+  renderMistakes();
+}
+
+/* ================= 統計 ================= */
+async function renderMyStats() {
+  pageHtml('<div class="card"><p>読み込み中…</p></div>');
+  try {
+    const list = await fetchMySubmissions(null);
+    const count = function (st) { return list.filter(function (s) { return s.status === st; }).length; };
+    const totalSec = list.reduce(function (a, s) { return a + (Number(s.duration_seconds) || 0); }, 0);
+    const judged = count('approved') + count('rejected');
+    const passRate = judged ? Math.round(count('approved') / judged * 100) : null;
+    pageHtml('<div class="card"><h2>我的统计</h2><div class="stat-grid">'
+      + statBox(list.length, '提出済み（合計）')
+      + statBox(count('approved'), '合格')
+      + statBox(count('rejected'), '不合格')
+      + statBox(count('needs_rework'), '要修正')
+      + statBox(fmtTime(totalSec), '録音時間（合計）')
+      + statBox(passRate === null ? '—' : passRate + '%', '検品合格率')
+      + '</div></div>');
+  } catch (e) {
+    pageHtml('<div class="card"><p class="error">読み込みに失敗しました：' + esc(e.message || e) + '</p></div>');
+  }
+}
+function statBox(num, lbl) {
+  return '<div class="stat"><div class="num">' + esc(String(num)) + '</div><div class="lbl">' + esc(lbl) + '</div></div>';
+}
+async function renderAdminStats() {
+  pageHtml('<div class="card"><p>読み込み中…</p></div>');
+  try {
+    const sub = await sb.from('submissions').select('status, duration_seconds');
+    if (sub.error) throw sub.error;
+    const list = sub.data || [];
+    const count = function (st) { return list.filter(function (s) { return s.status === st; }).length; };
+    const totalSec = list.reduce(function (a, s) { return a + (Number(s.duration_seconds) || 0); }, 0);
+    const judged = count('approved') + count('rejected');
+    const passRate = judged ? Math.round(count('approved') / judged * 100) : null;
+    const spk = await sb.from('speakers').select('id', { count: 'exact', head: true });
+    pageHtml('<div class="card"><h2>全体統計</h2><div class="stat-grid">'
+      + statBox(list.length, '提出（合計）')
+      + statBox(count('submitted'), '検品待ち')
+      + statBox(count('approved'), '合格')
+      + statBox(count('rejected'), '不合格')
+      + statBox(count('needs_rework'), '要修正')
+      + statBox(fmtTime(totalSec), '録音時間（合計）')
+      + statBox(passRate === null ? '—' : passRate + '%', '検品合格率')
+      + statBox(spk.count == null ? '—' : spk.count, '登録ユーザー数')
+      + '</div></div>');
+  } catch (e) {
+    pageHtml('<div class="card"><p class="error">読み込みに失敗しました：' + esc(e.message || e) + '</p></div>');
+  }
+}
+
+/* ================= 管理者：検品キュー ================= */
+async function renderQueue() {
+  pageHtml('<div class="card"><p>読み込み中…</p></div>');
+  try {
+    const res = await sb.from('submissions')
+      .select('*, script_lines(*, projects(name)), speakers(username)')
+      .eq('status', 'submitted').order('submitted_at', { ascending: true });
+    if (res.error) throw res.error;
+    let html = '<div class="card"><h2>検品キュー</h2>';
+    if (!res.data || !res.data.length) html += '<p>検品待ちの提出はありません。</p>';
+    html += (res.data || []).map(function (s) {
+      const script = s.script_lines || {};
+      return '<div class="item">'
+        + '<span class="role-tag">' + esc(script.role_name || '') + '</span> ' + esc(script.text || '')
+        + '<div class="meta">' + esc((s.speakers && s.speakers.username) || '') + ' ・ '
+        + '録音時間 ' + fmtTime(s.duration_seconds) + ' ・ 提出 ' + esc(new Date(s.submitted_at).toLocaleString('ja-JP')) + '</div>'
+        + '<audio controls preload="none" src="' + esc(publicUrl(s.audio_path)) + '"></audio>'
+        + '<p><label>コメント</label><input type="text" id="cmt-' + s.id + '" placeholder="検品コメント（任意）"></p>'
+        + '<p><button class="success" onclick="decide(\'' + s.id + '\', \'approved\')">合格</button> '
+        + '<button class="warn" onclick="decide(\'' + s.id + '\', \'needs_rework\')">要修正</button> '
+        + '<button class="danger" onclick="decide(\'' + s.id + '\', \'rejected\')">不合格</button></p>'
+        + '</div>';
+    }).join('') + '</div>';
+    pageHtml(html);
+  } catch (e) {
+    pageHtml('<div class="card"><p class="error">読み込みに失敗しました：' + esc(e.message || e) + '</p></div>');
+  }
+}
+async function decide(submissionId, decision) {
+  const input = $('cmt-' + submissionId);
+  const comment = input ? input.value.trim() : '';
+  try {
+    const upd = await sb.from('submissions').update({
+      status: decision, reviewed_at: new Date().toISOString()
+    }).eq('id', submissionId);
+    if (upd.error) throw upd.error;
+    const ins = await sb.from('reviews').insert({
+      submission_id: submissionId, reviewer_id: session.speakerId,
+      decision: decision, comment: comment
+    });
+    if (ins.error) throw ins.error;
+    renderQueue();
+  } catch (e) {
+    alert('検品の保存に失敗しました：' + (e.message || e));
+  }
+}
+
+/* ================= 管理者：台本管理 ================= */
+async function renderScripts() {
+  pageHtml('<div class="card"><p>読み込み中…</p></div>');
+  try {
+    const pj = await sb.from('projects').select('*').order('created_at', { ascending: true });
+    if (pj.error) throw pj.error;
+    if (!pj.data || !pj.data.length) {
+      pageHtml('<div class="card"><h2>台本管理</h2><p>プロジェクトがありません。まずプロジェクトを作成してください。</p>'
+        + '<label>プロジェクト名</label><input type="text" id="new-project-name">'
+        + '<label>説明</label><input type="text" id="new-project-desc">'
+        + '<p><button class="success" onclick="addProject()">プロジェクトを作成</button></p>'
+        + '<p id="scripts-error" class="error"></p></div>');
+      return;
+    }
+    if (!currentProjectId) currentProjectId = pj.data[0].id;
+    const sc = await sb.from('script_lines').select('*').eq('project_id', currentProjectId).order('sort_order', { ascending: true });
+    if (sc.error) throw sc.error;
+    const opts = pj.data.map(function (p) {
+      return '<option value="' + p.id + '"' + (p.id === currentProjectId ? ' selected' : '') + '>' + esc(p.name) + '</option>';
+    }).join('');
+    let html = '<div class="card"><h2>台本管理</h2>'
+      + '<label>プロジェクト</label><select onchange="changeProjectAdmin(this.value)">' + opts + '</select>'
+      + '<h3>台本一覧（' + sc.data.length + '行）</h3>'
+      + sc.data.map(function (s, i) {
+        return '<div class="item"><span class="role-tag">' + esc(s.role_name) + '</span> '
+          + '<span class="muted">#' + (i + 1) + ' ' + esc(s.recording_type || '') + '</span><br>'
+          + esc(s.text)
+          + '<br><button class="danger" onclick="deleteScript(\'' + s.id + '\')">削除</button></div>';
+      }).join('')
+      + '<h3>台本を1行追加</h3>'
+      + '<label>役名</label><input type="text" id="add-role" placeholder="例：男声青年1-标准音-青年中年-0">'
+      + '<label>台本</label><input type="text" id="add-text" placeholder="台本のテキスト">'
+      + '<label>録音タイプ</label><input type="text" id="add-type" value="普通">'
+      + '<p><button class="success" onclick="addScript()">追加</button></p>'
+      + '<h3>まとめて追加</h3>'
+      + '<p class="muted">1行に1台本。「役名|台本」の形式で入力してください。役名がない場合は「普通」になります。</p>'
+      + '<textarea id="bulk-text" placeholder="男声青年1-标准音-青年中年-0|おはようございます。\n女声青年1-标准音-青年-0|はい、こちらがお席です。"></textarea>'
+      + '<p><button class="success" onclick="bulkAddScripts()">まとめて追加</button></p>'
+      + '<h3>プロジェクトを作成</h3>'
+      + '<label>プロジェクト名</label><input type="text" id="new-project-name">'
+      + '<label>説明</label><input type="text" id="new-project-desc">'
+      + '<p><button onclick="addProject()">プロジェクトを作成</button></p>'
+      + '<p id="scripts-error" class="error"></p></div>';
+    pageHtml(html);
+  } catch (e) {
+    pageHtml('<div class="card"><p class="error">読み込みに失敗しました：' + esc(e.message || e) + '</p></div>');
+  }
+}
+async function changeProjectAdmin(pid) {
+  currentProjectId = pid;
+  renderScripts();
+}
+async function addProject() {
+  const name = $('new-project-name').value.trim();
+  const desc = $('new-project-desc').value.trim();
+  if (!name) { $('scripts-error').textContent = 'プロジェクト名を入力してください。'; return; }
+  const res = await sb.from('projects').insert({ name: name, description: desc }).select().single();
+  if (res.error) { $('scripts-error').textContent = '作成に失敗しました：' + res.error.message; return; }
+  currentProjectId = res.data.id;
+  renderScripts();
+}
+async function addScript() {
+  const role = $('add-role').value.trim() || '普通';
+  const text = $('add-text').value.trim();
+  const type = $('add-type').value.trim() || '普通';
+  if (!text) { $('scripts-error').textContent = '台本を入力してください。'; return; }
+  const maxRes = await sb.from('script_lines').select('sort_order').eq('project_id', currentProjectId).order('sort_order', { ascending: false }).limit(1);
+  const nextOrder = (maxRes.data && maxRes.data.length) ? (maxRes.data[0].sort_order + 1) : 1;
+  const res = await sb.from('script_lines').insert({
+    project_id: currentProjectId, role_name: role, text: text, recording_type: type, sort_order: nextOrder
+  });
+  if (res.error) { $('scripts-error').textContent = '追加に失敗しました：' + res.error.message; return; }
+  renderScripts();
+}
+async function bulkAddScripts() {
+  const raw = $('bulk-text').value.trim();
+  if (!raw) { $('scripts-error').textContent = '台本を入力してください。'; return; }
+  const lines = raw.split('\n').map(function (l) { return l.trim(); }).filter(Boolean);
+  const maxRes = await sb.from('script_lines').select('sort_order').eq('project_id', currentProjectId).order('sort_order', { ascending: false }).limit(1);
+  let nextOrder = (maxRes.data && maxRes.data.length) ? (maxRes.data[0].sort_order + 1) : 1;
+  const rows = lines.map(function (line) {
+    let role = '普通', text = line;
+    const sep = line.indexOf('|');
+    if (sep >= 0) {
+      const r = line.slice(0, sep).trim();
+      const t = line.slice(sep + 1).trim();
+      if (r) role = r;
+      if (t) text = t;
+    }
+    return { project_id: currentProjectId, role_name: role, text: text, recording_type: '普通', sort_order: nextOrder++ };
+  });
+  const res = await sb.from('script_lines').insert(rows);
+  if (res.error) { $('scripts-error').textContent = '追加に失敗しました：' + res.error.message; return; }
+  renderScripts();
+}
+async function deleteScript(id) {
+  if (!confirm('この台本を削除しますか？関連する提出も削除されます。')) return;
+  await sb.from('script_lines').delete().eq('id', id);
+  renderScripts();
+}
+
+/* ================= 管理者：CSV出力 ================= */
+function renderExport() {
+  pageHtml('<div class="card"><h2>CSV出力</h2>'
+    + '<p>すべての提出データを CSV ファイルとしてダウンロードします。</p>'
+    + '<p><button class="success" onclick="exportCSV()">CSVをダウンロード</button></p>'
+    + '<p id="export-error" class="error"></p></div>');
+}
+function csvCell(v) {
+  const s = String(v == null ? '' : v);
+  return '"' + s.replace(/"/g, '""') + '"';
+}
+async function exportCSV() {
+  try {
+    const res = await sb.from('submissions')
+      .select('*, script_lines(role_name, text, projects(name)), speakers(username)')
+      .order('submitted_at', { ascending: true });
+    if (res.error) throw res.error;
+    const header = ['提出日時', 'ユーザー名', 'プロジェクト', '役名', '台本', 'ステータス', '録音時間（秒）', '音声パス'];
+    const rows = (res.data || []).map(function (s) {
+      const sc = s.script_lines || {};
+      return [
+        s.submitted_at, (s.speakers && s.speakers.username) || '',
+        (sc.projects && sc.projects.name) || '', sc.role_name || '', sc.text || '',
+        statusLabel(s.status), s.duration_seconds == null ? '' : s.duration_seconds, s.audio_path
+      ].map(csvCell).join(',');
+    });
+    const csv = '﻿' + header.map(csvCell).join(',') + '\n' + rows.join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'submissions_' + new Date().toISOString().slice(0, 10) + '.csv';
+    a.click();
+    URL.revokeObjectURL(a.href);
+  } catch (e) {
+    $('export-error').textContent = '出力に失敗しました：' + (e.message || e);
+  }
+}
+
+/* ================= 起動 ================= */
+init();
+</script>
+</body>
+</html>
